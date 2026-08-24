@@ -1,0 +1,31 @@
+# 构建/运行产物
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/bin/
+/out/
+/server
+/data/
+/vendor/
+
+# 前端（如引入前端目录时）
+node_modules/
+web/node_modules/
+frontend/node_modules/
+dist/
+web/dist/
+frontend/dist/
+
+# 版本控制与临时文件
+.git/
+.gitignore
+.DS_Store
+*.swp
+*.log
+
+# 评测专用说明（避免打进镜像）
+BUG_REPRO.md
