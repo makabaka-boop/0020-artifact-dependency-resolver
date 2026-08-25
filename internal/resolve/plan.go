@@ -89,20 +89,20 @@ func (r *Resolver) ResolvePlan(ctx context.Context, targets []Target) ([]Resolve
 	}
 	sort.Strings(names)
 
-	// Load range candidates together so the solving loop can use the same
-	// normalized path for every ranged dependency.
+	// Load range candidates up front so the solving loop uses the same
+	// normalized path for every ranged dependency. Each name gets its own
+	// independent candidate slice (no shared backing array) so that one
+	// name's candidates cannot overwrite another's cached in prefetched.
 	prefetched := make(map[string][]string)
-	scratch := make([]string, 0)
 	for _, name := range names {
 		if !hasRangeDemand(demands[name]) {
 			continue
 		}
-		candidates, err := r.loadCandidateVersions(ctx, name, scratch)
+		candidates, err := r.loadCandidateVersions(ctx, name)
 		if err != nil {
 			return nil, err
 		}
 		prefetched[name] = candidates
-		scratch = candidates
 	}
 
 	for _, name := range names {

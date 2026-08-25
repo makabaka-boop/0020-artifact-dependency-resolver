@@ -26,7 +26,7 @@ func (r *Resolver) resolveDependency(ctx context.Context, name, constraint strin
 	if _, err := semver.ParseRange(constraint); err != nil {
 		return nil, fmt.Errorf("dependency %s has invalid version range %q", name, constraint)
 	}
-	candidates, err := r.loadCandidateVersions(ctx, name, nil)
+	candidates, err := r.loadCandidateVersions(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -41,13 +41,17 @@ func (r *Resolver) resolveDependency(ctx context.Context, name, constraint strin
 	return a, nil
 }
 
-// loadCandidateVersions fills a reusable candidate buffer for name.
-func (r *Resolver) loadCandidateVersions(ctx context.Context, name string, reuse []string) ([]string, error) {
+// loadCandidateVersions returns the list of available versions for a name in a
+// fresh slice. It intentionally does not reuse a caller-provided buffer: the
+// plan resolver caches one candidate set per name in a map, and reusing a
+// shared backing array would let a later name overwrite an earlier name's
+// cached candidates (slice aliasing), producing false version conflicts.
+func (r *Resolver) loadCandidateVersions(ctx context.Context, name string) ([]string, error) {
 	items, err := r.store.ListVersions(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	candidates := reuse[:0]
+	candidates := make([]string, 0, len(items))
 	for _, item := range items {
 		candidates = append(candidates, item.Version)
 	}
