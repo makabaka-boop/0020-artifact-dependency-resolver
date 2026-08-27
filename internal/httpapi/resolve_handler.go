@@ -8,8 +8,6 @@ import (
 	"artifactrepo/internal/resolve"
 )
 
-var sharedResolveState = make(map[string]int)
-
 // handleResolve handles POST /resolve.
 func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 	var req resolve.Request
@@ -22,10 +20,14 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for key := range sharedResolveState {
-		delete(sharedResolveState, key)
-	}
-	ctx := resolve.WithTraversalState(r.Context(), sharedResolveState)
+	// Each request gets its own traversal state. A process-wide shared map
+	// would be read and written concurrently by overlapping resolve calls,
+	// triggering "fatal error: concurrent map read and map write" (a
+	// non-recoverable runtime fatal that crashes the whole process) and would
+	// also leak DFS coloring from one request into the next. Per-request
+	// isolation keeps every resolve call independent and safe.
+	traversalState := make(map[string]int)
+	ctx := resolve.WithTraversalState(r.Context(), traversalState)
 	order, err := s.resolver.Resolve(ctx, req.Artifacts)
 	if err != nil {
 		var cycle *resolve.CycleError
