@@ -2,6 +2,7 @@ package artifact
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"artifactrepo/internal/digest"
@@ -125,5 +126,71 @@ func TestChunkCompleteIncomplete(t *testing.T) {
 	}
 	if _, err := svc.CompleteChunk(context.Background(), "pkg", "1.0.0"); err == nil {
 		t.Fatalf("expected incomplete_session error")
+	}
+}
+
+func TestChunkCompleteCanceledContextKeepsServiceUsable(t *testing.T) {
+	fs := newChunkFake()
+	st, err := storage.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("storage.New: %v", err)
+	}
+	svc := New(fs, st)
+
+	uploadAllChunks := func(name, version string, data []byte, chunkCount int) {
+		t.Helper()
+		if _, err := svc.StartChunk(context.Background(), StartChunkParams{
+			Name:       name,
+			Version:    version,
+			SHA256:     digest.Hex(data),
+			TotalSize:  int64(len(data)),
+			ChunkCount: chunkCount,
+		}); err != nil {
+			t.Fatalf("StartChunk(%s@%s): %v", name, version, err)
+		}
+
+		partSize := (len(data) + chunkCount - 1) / chunkCount
+		for i := 0; i < chunkCount; i++ {
+			lo := i * partSize
+			hi := lo + partSize
+			if hi > len(data) {
+				hi = len(data)
+			}
+			received, err := svc.PutChunk(context.Background(), name, version, i, data[lo:hi])
+			if err != nil {
+				t.Fatalf("PutChunk(%s@%s, %d): %v", name, version, i, err)
+			}
+			if received != i+1 {
+				t.Fatalf("PutChunk(%s@%s, %d) received count = %d, want %d", name, version, i, received, i+1)
+			}
+		}
+	}
+
+	data := []byte("complete-and-valid-canceled-upload")
+	uploadAllChunks("canceled", "1.0.0", data, 3)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	art, err := svc.CompleteChunk(ctx, "canceled", "1.0.0")
+	if err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("CompleteChunk with canceled context returned unhandleable error: %v", err)
+	}
+	if err == nil {
+		if art == nil {
+			t.Fatal("CompleteChunk returned neither an artifact nor an error")
+		}
+		if art.SHA256 != digest.Hex(data) || art.Size != int64(len(data)) {
+			t.Fatalf("completed artifact sha/size mismatch: %s/%d", art.SHA256, art.Size)
+		}
+	}
+
+	nextData := []byte("service-remains-available")
+	uploadAllChunks("next-upload", "2.0.0", nextData, 2)
+	next, err := svc.CompleteChunk(context.Background(), "next-upload", "2.0.0")
+	if err != nil {
+		t.Fatalf("subsequent CompleteChunk after canceled request: %v", err)
+	}
+	if next == nil || next.SHA256 != digest.Hex(nextData) || next.Size != int64(len(nextData)) {
+		t.Fatalf("subsequent artifact mismatch: %+v", next)
 	}
 }

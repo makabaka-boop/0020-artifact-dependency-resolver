@@ -53,11 +53,16 @@ func (l *Locker) Lock(k Key) func() {
 	}
 }
 
-// LockContext acquires the per-key mutex, returning an unlock function.
+// LockContext acquires the per-key mutex, returning an unlock function the
+// caller must invoke exactly once (typically via defer). If ctx is already
+// cancelled the lock is released immediately and the returned function is a
+// no-op, so a deferred unlock never double-releases the mutex and crashes the
+// process through sync's fatal unlock path.
 func (l *Locker) LockContext(ctx context.Context, k Key) func() {
 	unlock := l.Lock(k)
 	if ctx.Err() != nil {
 		unlock()
+		return func() {}
 	}
 	return unlock
 }
