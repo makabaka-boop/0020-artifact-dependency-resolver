@@ -102,8 +102,7 @@ func (s *Service) PutChunk(ctx context.Context, name, version string, index int,
 // artifact atomically (blob + rows + audit) in one transaction. On any failure
 // the temp chunks are removed.
 func (s *Service) CompleteChunk(ctx context.Context, name, version string) (*store.Artifact, error) {
-	done := s.requestLifecycle(ctx)
-	defer close(done)
+	defer s.requestLifecycle(ctx)()
 
 	if !ValidateName(name) {
 		return nil, httpx.New(400, "invalid_name", "illegal package name")

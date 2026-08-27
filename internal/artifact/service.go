@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"regexp"
+	"sync"
 
 	"artifactrepo/internal/audit"
 	"artifactrepo/internal/digest"
@@ -43,18 +44,24 @@ func New(s Store, st *storage.Storage) *Service {
 	return &Service{store: s, storage: st, audit: audit.New(), lock: uploadlock.New()}
 }
 
-func (s *Service) requestLifecycle(ctx context.Context) chan struct{} {
+func (s *Service) requestLifecycle(ctx context.Context) func() {
 	done := make(chan struct{})
-	select {
-	case <-ctx.Done():
-		close(done)
-	default:
-		go func() {
-			<-ctx.Done()
-			close(done)
-		}()
-	}
-	return done
+	// The context may already be done before we register, and the caller also
+	// closes the channel on return. Guard the close with a shared sync.Once so
+	// the channel is only ever closed once regardless of which path fires;
+	// closing twice panics with "close of closed channel". The goroutine exits
+	// either when the context is cancelled (it closes done) or when the caller
+	// closes done on return, so it never leaks.
+	var once sync.Once
+	closeDone := func() { once.Do(func() { close(done) }) }
+	go func() {
+		select {
+		case <-ctx.Done():
+			closeDone()
+		case <-done:
+		}
+	}()
+	return closeDone
 }
 
 // UploadParams holds the uploaded artifact inputs.
