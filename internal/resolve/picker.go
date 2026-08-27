@@ -3,7 +3,6 @@ package resolve
 import (
 	"fmt"
 	"sort"
-	"sync"
 
 	"artifactrepo/internal/semver"
 )
@@ -18,27 +17,20 @@ type VersionDemand struct {
 // single dependency name plus the available versions, it returns the highest
 // version satisfying every constraint, or a ConflictError describing the
 // smallest conflicting subset.
-type Picker struct {
-	mu     sync.RWMutex
-	chosen map[string]string
-}
+//
+// Picker is stateless on purpose: Solve recomputes the answer from the
+// available versions supplied to each call so that artifacts registered after
+// a previous plan (e.g. a freshly published lib@1.9.0) are picked up by the
+// next plan instead of returning a stale, previously cached version.
+type Picker struct{}
 
 // NewPicker builds a Picker.
-func NewPicker() *Picker {
-	return &Picker{chosen: make(map[string]string)}
-}
+func NewPicker() *Picker { return &Picker{} }
 
 // Solve returns the highest available version satisfying all demands. If no
 // single version satisfies all constraints at once, it returns a ConflictError
 // naming the demanding artifacts whose constraints are jointly unsatisfiable.
 func (p *Picker) Solve(name string, demands []VersionDemand, available []string) (string, error) {
-	p.mu.RLock()
-	chosen, ok := p.chosen[name]
-	p.mu.RUnlock()
-	if ok {
-		return chosen, nil
-	}
-
 	if len(demands) == 0 {
 		return "", fmt.Errorf("no version demands for %s", name)
 	}
@@ -69,9 +61,6 @@ func (p *Picker) Solve(name string, demands []VersionDemand, available []string)
 			}
 		}
 		if okAll {
-			p.mu.Lock()
-			p.chosen[name] = cand
-			p.mu.Unlock()
 			return cand, nil
 		}
 	}

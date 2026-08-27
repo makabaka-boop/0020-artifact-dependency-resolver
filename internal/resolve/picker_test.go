@@ -61,3 +61,40 @@ func TestResolvePlan(t *testing.T) {
 		t.Fatalf("app resolution = %s, want 1.0.0", got["app"])
 	}
 }
+
+func TestResolvePlanReflectsNewlyRegisteredDependencyVersion(t *testing.T) {
+	f := newFake()
+	f.add("app", "1.0.0", "lib@^1.0.0")
+	f.add("lib", "1.2.0")
+	f.add("lib", "1.5.0")
+
+	r := New(f)
+	targets := []Target{{Name: "app", Version: "1.0.0"}}
+
+	assertPlan := func(wantLib string) {
+		t.Helper()
+		plan, err := r.ResolvePlan(context.Background(), targets)
+		if err != nil {
+			t.Fatalf("ResolvePlan: %v", err)
+		}
+		if len(plan) != 2 {
+			t.Fatalf("resolution length = %d, want 2: %#v", len(plan), plan)
+		}
+
+		got := make(map[string]string, len(plan))
+		for _, component := range plan {
+			got[component.Name] = component.Version
+		}
+		if got["app"] != "1.0.0" {
+			t.Fatalf("app resolution = %q, want 1.0.0", got["app"])
+		}
+		if got["lib"] != wantLib {
+			t.Fatalf("lib resolution = %q, want %s", got["lib"], wantLib)
+		}
+	}
+
+	assertPlan("1.5.0")
+
+	f.add("lib", "1.9.0")
+	assertPlan("1.9.0")
+}
