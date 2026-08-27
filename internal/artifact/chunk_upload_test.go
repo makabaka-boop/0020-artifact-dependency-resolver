@@ -2,9 +2,14 @@ package artifact
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"artifactrepo/internal/digest"
+	"artifactrepo/internal/httpx"
 	"artifactrepo/internal/storage"
 	"artifactrepo/internal/store"
 )
@@ -99,6 +104,56 @@ func TestChunkUploadFullFlow(t *testing.T) {
 	parts, _ := st.List("pkg")
 	if len(parts) != 1 {
 		t.Fatalf("expected exactly the final blob, got %v", parts)
+	}
+}
+
+func TestChunkUploadWriteFailureDoesNotAdvanceSession(t *testing.T) {
+	fs := newChunkFake()
+	root := t.TempDir()
+	st, err := storage.New(root)
+	if err != nil {
+		t.Fatalf("storage.New: %v", err)
+	}
+	svc := New(fs, st)
+
+	const (
+		name    = "blocked"
+		version = "1.0.0"
+	)
+	data := []byte("single chunk")
+	if err := os.WriteFile(filepath.Join(root, name), []byte("blocks package directory"), 0o600); err != nil {
+		t.Fatalf("create package-path collision: %v", err)
+	}
+
+	if _, err := svc.StartChunk(context.Background(), StartChunkParams{
+		Name: name, Version: version, SHA256: digest.Hex(data), TotalSize: int64(len(data)), ChunkCount: 1,
+	}); err != nil {
+		t.Fatalf("StartChunk: %v", err)
+	}
+
+	received, err := svc.PutChunk(context.Background(), name, version, 0, data)
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "not a directory") {
+		t.Fatalf("PutChunk error = %v, want storage error containing %q", err, "not a directory")
+	}
+	if received != 0 {
+		t.Fatalf("PutChunk received = %d, want 0 after failed write", received)
+	}
+
+	sess, err := fs.GetUploadSession(context.Background(), name, version)
+	if err != nil {
+		t.Fatalf("GetUploadSession: %v", err)
+	}
+	if sess.ReceivedChunks != 0 {
+		t.Errorf("persisted received_chunks = %d, want 0 after failed write", sess.ReceivedChunks)
+	}
+
+	_, err = svc.CompleteChunk(context.Background(), name, version)
+	var appErr *httpx.AppError
+	if !errors.As(err, &appErr) {
+		t.Fatalf("CompleteChunk error = %v, want application error", err)
+	}
+	if appErr.Status != 409 || appErr.Code != "incomplete_session" {
+		t.Fatalf("CompleteChunk status/code = %d/%q, want 409/%q", appErr.Status, appErr.Code, "incomplete_session")
 	}
 }
 

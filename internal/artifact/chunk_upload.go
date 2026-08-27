@@ -92,11 +92,19 @@ func (s *Service) PutChunk(ctx context.Context, name, version string, index int,
 	if index < 0 || index >= sess.ChunkCount {
 		return 0, httpx.New(400, "invalid_chunk_index", "chunk index out of range")
 	}
-	received, err := s.store.MarkChunkReceived(ctx, sess.ID)
+	// Persist the chunk bytes before bumping the received count. If the write
+	// fails (e.g. the package directory collides with an existing file and
+	// reports "not a directory"), the session must stay at the previous count so
+	// a later complete reports incomplete_session instead of read_failed.
+	path, err := s.storage.WriteChunk(name, version, index, data)
 	if err != nil {
 		return 0, err
 	}
-	if _, err := s.storage.WriteChunk(name, version, index, data); err != nil {
+	received, err := s.store.MarkChunkReceived(ctx, sess.ID)
+	if err != nil {
+		// The chunk landed on disk but the counter did not advance; drop the
+		// orphaned temp file so storage state matches the persisted count.
+		s.storage.Remove(path)
 		return 0, err
 	}
 	return received, nil
